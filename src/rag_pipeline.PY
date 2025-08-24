@@ -1,18 +1,25 @@
 # src/rag_pipeline.py
 import numpy as np
 import pandas as pd
+import json
 import torch
 from typing import Optional
 import logging
+
+from .chromadb_handler import ChromaDBHandler
+from .embedding_models import EmbeddingGenerator
+from .prediction_models import LSTMModel
 
 logger = logging.getLogger(__name__)
 
 class RAGPipeline:
     """Handles RAG-based prediction pipeline."""
     
-    def __init__(self, config, device):
+    def __init__(self, config, device, data_ingestion, feature_keys):
         self.config = config
         self.device = device
+        self.data_ingestion = data_ingestion
+        self.feature_keys = feature_keys
         self.chroma_handler = ChromaDBHandler(config)
     
     def run_prediction(self, current_input_df: pd.DataFrame, embedding_model_path: str, 

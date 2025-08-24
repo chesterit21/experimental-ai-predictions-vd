@@ -2,8 +2,20 @@
 import torch
 import os
 from dataclasses import dataclass
-from typing import List, Dict, Any
+from typing import List
+from dataclasses import field
 
+@dataclass
+class PredictionConfig:
+    docs_folder: str = "docs"
+    chroma_db_persist_dir: str = "chroma_db"
+    chroma_collection_name: str = "game_logs_embeddings"
+    chunk_size: int = 10
+    overlap_size: int = 2
+    model_execution_order: List[str] = field(default_factory=lambda: ["DWT_Autoencoder", "Time2Vec"])
+    prediction_horizon: int = 8800
+    query_chunk_size: int = 10
+    n_retrieved_chunks: int = 20
 @dataclass
 class TrainingConfig:    
     # Device configuration
@@ -17,8 +29,8 @@ class TrainingConfig:
     
     # Path configuration
     trained_files_dir: str = "trained_models"
-    scaler_path: str = 'scaler.joblib'
-    feature_keys_path: str = 'feature_keys.json'
+    scaler_path: str = os.path.join(trained_files_dir, 'scaler.joblib')
+    feature_keys_path: str = os.path.join(trained_files_dir, 'feature_keys.json')
     
     # Hyperparameters
     training_window_size: int = 200

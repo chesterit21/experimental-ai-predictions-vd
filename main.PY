@@ -31,15 +31,16 @@ class PredictionPipeline:
     
     def __init__(self):
         self.config = config
-        self.data_ingestion = DataIngestion(config)
-        self.embedding_generator = EmbeddingGenerator(config, config.device)
-        self.chroma_handler = ChromaDBHandler(config)
-        self.rag_pipeline = RAGPipeline(config, config.device)
+        self.data_ingestion = DataIngestion(self.config)
+        self.embedding_generator = EmbeddingGenerator(self.config, self.config.device)
+        self.chroma_handler = ChromaDBHandler(self.config)
         
         # Load scaler and feature keys
-        self.scaler = joblib.load(config.scaler_path)
-        with open(config.feature_keys_path, 'r') as f:
+        self.scaler = joblib.load(self.config.scaler_path)
+        with open(self.config.feature_keys_path, 'r') as f:
             self.feature_keys = json.load(f)
+        
+        self.rag_pipeline = RAGPipeline(self.config, self.config.device, self.data_ingestion, self.feature_keys)
     
     def decode_features_to_numbers(self, predicted_features: np.ndarray) -> Set[str]:
         """
@@ -94,7 +95,7 @@ class PredictionPipeline:
         try:
             # Process data for embedding
             processed_chunks = self.data_ingestion.preprocess_data_for_embedding(
-                df_raw, chunk_size=config.chunk_size, overlap=config.overlap_size
+                df_raw, chunk_size=self.config.prediction.chunk_size, overlap=self.config.prediction.overlap_size
             )
             
             if not processed_chunks:
@@ -102,13 +103,13 @@ class PredictionPipeline:
                 return False
             
             # Save documents to folder
-            self.data_ingestion.save_documents_to_folder(processed_chunks, config.docs_folder)
+            self.data_ingestion.save_documents_to_folder(processed_chunks, self.config.prediction.docs_folder)
             
             # Generate embeddings and store in ChromaDB
             documents_with_embeddings = []
-            first_model_type = config.model_execution_order[0]
+            first_model_type = self.config.prediction.model_execution_order[0]
             first_embedding_model_path = os.path.join(
-                config.trained_files_dir, f"{game_code}_{first_model_type}_model.pth"
+                self.config.trained_files_dir, f"{game_code}_{first_model_type}_model.pth"
             )
             
             if not os.path.exists(first_embedding_model_path):
@@ -116,9 +117,9 @@ class PredictionPipeline:
                 return False
             
             # Process each document
-            for filename in os.listdir(config.docs_folder):
+            for filename in os.listdir(self.config.prediction.docs_folder):
                 if filename.endswith(".json"):
-                    file_path = os.path.join(config.docs_folder, filename)
+                    file_path = os.path.join(self.config.prediction.docs_folder, filename)
                     with open(file_path, 'r') as f:
                         doc_data = json.load(f)
                     
@@ -145,7 +146,7 @@ class PredictionPipeline:
         
         try:
             # Fetch data from SQL Server
-            query = config.sql_query_log.format(gameCode=game_code)
+            query = self.config.sql_query_log.format(gameCode=game_code)
             df_raw = self.data_ingestion.fetch_data_from_sql_server(query)
             
             if df_raw.empty:
@@ -160,27 +161,27 @@ class PredictionPipeline:
             # Run predictions for each model type
             temp_predictions = set()
             
-            for model_type in config.model_execution_order:
+            for model_type in self.config.prediction.model_execution_order:
                 logger.info(f"Running RAG with embedding model: {model_type}")
                 
                 # Check if model files exist
                 embedding_model_path = os.path.join(
-                    config.trained_files_dir, f"{game_code}_{model_type}_model.pth"
+                    self.config.trained_files_dir, f"{game_code}_{model_type}_model.pth"
                 )
                 prediction_model_path = os.path.join(
-                    config.trained_files_dir, f"{game_code}_LSTM_model.pth"
+                    self.config.trained_files_dir, f"{game_code}_LSTM_model.pth"
                 )
                 
                 if not all(os.path.exists(p) for p in [embedding_model_path, prediction_model_path]):
                     logger.error(f"Model for '{game_code}' type '{model_type}' not found. Skipping.")
                     continue
                 
-                if len(df_raw) < config.query_chunk_size:
+                if len(df_raw) < self.config.prediction.query_chunk_size:
                     logger.warning(f"Raw data too short. Skipping RAG for {model_type}.")
                     continue
                 
                 # Prepare query data
-                current_query_data = df_raw.tail(config.query_chunk_size).copy()
+                current_query_data = df_raw.tail(self.config.prediction.query_chunk_size).copy()
                 
                 try:
                     # Run RAG prediction
@@ -189,7 +190,7 @@ class PredictionPipeline:
                         embedding_model_path=embedding_model_path,
                         prediction_model_path=prediction_model_path,
                         embedding_model_type=model_type,
-                        n_retrieved_chunks=config.n_retrieved_chunks
+                        n_retrieved_chunks=self.config.prediction.n_retrieved_chunks
                     )
                     
                     if predicted_features is not None and predicted_features.size > 0:
@@ -210,14 +211,14 @@ class PredictionPipeline:
                 return
             
             # Fill predictions from historical data if needed
-            if len(temp_predictions) < config.prediction_horizon:
+            if len(temp_predictions) < self.config.prediction.prediction_horizon:
                 logger.info(
-                    f"Number of predictions ({len(temp_predictions)}) is less than {config.prediction_horizon}. "
+                    f"Number of predictions ({len(temp_predictions)}) is less than {self.config.prediction.prediction_horizon}. "
                     "Filling from historical data..."
                 )
                 
                 try:
-                    hist_query = config.sql_query_historical.format(gameCode=game_code)
+                    hist_query = self.config.sql_query_historical.format(gameCode=game_code)
                     df_hist = self.data_ingestion.fetch_data_from_sql_server(hist_query)
                     
                     if not df_hist.empty:
@@ -227,7 +228,7 @@ class PredictionPipeline:
                         ]
                         
                         for hist_num in historical_numbers:
-                            if len(temp_predictions) >= config.prediction_horizon:
+                            if len(temp_predictions) >= self.config.prediction.prediction_horizon:
                                 break
                             temp_predictions.add(hist_num)
                         
@@ -251,7 +252,7 @@ class PredictionPipeline:
         
         try:
             # Fetch master data
-            df_master = self.data_ingestion.fetch_data_from_sql_server(config.sql_query_master)
+            df_master = self.data_ingestion.fetch_data_from_sql_server(self.config.sql_query_master)
             game_codes = df_master['GAMECODE'].tolist()
             
             if not game_codes:
@@ -271,9 +272,7 @@ class PredictionPipeline:
 
 def main():
     """Main function to run the prediction pipeline."""
-    # Create necessary directories
-    os.makedirs(config.docs_folder, exist_ok=True)
-    os.makedirs(config.trained_files_dir, exist_ok=True)
+    # Directories are now created in config.py's __post_init__
     
     # Initialize and run pipeline
     pipeline = PredictionPipeline()
